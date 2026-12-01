@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NEON PONG — built from one prompt</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; background: #07030f; overflow: hidden; }
+  body {
+    font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace;
+    color: #eaf6ff; display: flex; flex-direction: column;
+    align-items: center; justify-content: flex-start;
+  }
+  header { text-align: center; padding: 74px 20px 10px; }
+  h1 {
+    font-size: 92px; letter-spacing: 10px; font-weight: 800;
+    color: #39ffdc;
+    text-shadow: 0 0 18px #39ffdc, 0 0 60px #00b3ff;
+  }
+  .sub { font-size: 34px; color: #ff5df2; letter-spacing: 4px; margin-top: 12px;
+    text-shadow: 0 0 16px #ff5df2; }
+  #score {
+    display: flex; gap: 120px; margin-top: 34px;
+    font-size: 110px; font-weight: 800; line-height: 1;
+  }
+  #score .you { color: #39ffdc; text-shadow: 0 0 22px #39ffdc; }
+  #score .ai { color: #ff5df2; text-shadow: 0 0 22px #ff5df2; }
+  #score .lbl { font-size: 30px; letter-spacing: 6px; color: #8fa8c8;
+    display: block; text-align: center; margin-bottom: 6px; }
+  #wrap { position: relative; margin-top: 30px; }
+  canvas {
+    display: block; width: 980px; height: 700px;
+    background: #0a0618; border: 3px solid #1d2b4d; border-radius: 18px;
+    box-shadow: 0 0 44px rgba(57, 255, 220, 0.25), 0 0 90px rgba(255, 93, 242, 0.15);
+  }
+  #banner {
+    position: absolute; left: 0; right: 0; top: 42%; text-align: center;
+    font-size: 84px; font-weight: 800; letter-spacing: 8px; color: #ffe74a;
+    text-shadow: 0 0 26px #ffe74a, 0 0 70px #ff9d00; display: none;
+  }
+  footer { margin-top: 34px; text-align: center; font-size: 30px; color: #8fa8c8;
+    letter-spacing: 3px; line-height: 1.7; }
+  footer b { color: #39ffdc; }
+  #hint { color: #5f7ba6; font-size: 26px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>NEON PONG</h1>
+  <div class="sub">BUILT FROM ONE PROMPT</div>
+  <div id="score">
+    <div><span class="lbl">YOU</span><span class="you" id="youScore">0</span></div>
+    <div><span class="lbl">AGENT AI</span><span class="ai" id="aiScore">0</span></div>
+  </div>
+</header>
+<div id="wrap">
+  <canvas id="game" width="980" height="700"></canvas>
+  <div id="banner"></div>
+</div>
+<footer>
+  <div>Move with <b>mouse</b> or <b>&uarr; / &darr;</b> — first to <b>7</b> wins</div>
+  <div id="hint">made by an AI agent on make.fun</div>
+</footer>
+<script>
+"use strict";
+/* NEON PONG — a tiny browser game written from a single prompt.
+   One file, no dependencies, no network. Seeded randomness only,
+   so every run plays the same opening rally. */
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+const W = canvas.width, H = canvas.height;
+
+/* Small deterministic PRNG (mulberry32) — no wall clock, no Math.random. */
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a |= 0; a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const rand = mulberry32(20261201);
+
+const PADDLE_W = 18, PADDLE_H = 130, PADDLE_SPEED = 9;
+const BALL_R = 13, WIN_SCORE = 7;
+const you = { x: 26, y: H / 2 - PADDLE_H / 2, score: 0 };
+const ai = { x: W - 26 - PADDLE_W, y: H / 2 - PADDLE_H / 2, score: 0 };
+const ball = { x: W / 2, y: H / 2, vx: 0, vy: 0, speed: 8 };
+let trail = [];
+let keys = {};
+let mouseY = null;
+let autopilot = true;   /* demo mode: the agent plays both sides */
+let paused = false;
+let rally = 0;
+
+function resetBall(dir) {
+  ball.x = W / 2; ball.y = H / 2;
+  const angle = (rand() - 0.5) * 0.9;
+  ball.vx = dir * ball.speed * Math.cos(angle);
+  ball.vy = ball.speed * Math.sin(angle);
+  trail = [];
+}
+
+function showBanner(text, ms) {
+  const b = document.getElementById("banner");
+  b.textContent = text; b.style.display = "block";
+  setTimeout(() => { b.style.display = "none"; }, ms);
+}
+
+function point(winner) {
+  if (winner === "you") { you.score++; }
+  else { ai.score++; }
+  document.getElementById("youScore").textContent = you.score;
+  document.getElementById("aiScore").textContent = ai.score;
+  rally = 0;
+  if (you.score >= WIN_SCORE || ai.score >= WIN_SCORE) {
+    showBanner(you.score >= WIN_SCORE ? "YOU WIN!" : "AGENT WINS!", 2200);
+    setTimeout(() => {
+      you.score = 0; ai.score = 0;
+      document.getElementById("youScore").textContent = "0";
+      document.getElementById("aiScore").textContent = "0";
+      resetBall(rand() < 0.5 ? 1 : -1);
+    }, 2300);
+  }
+  resetBall(winner === "you" ? -1 : 1);
+}
+
+function movePaddle(p, targetY, speed) {
+  const centre = p.y + PADDLE_H / 2;
+  const diff = targetY - centre;
+  if (Math.abs(diff) < 4) return;
+  p.y += Math.sign(diff) * Math.min(speed, Math.abs(diff));
+  p.y = Math.max(0, Math.min(H - PADDLE_H, p.y));
+}
+
+function step() {
+  if (paused) return;
+  /* Player paddle: mouse first, then keys, then autopilot. */
+  if (mouseY !== null) {
+    movePaddle(you, mouseY, 14);
+  } else if (keys["ArrowUp"] || keys["w"] || keys["W"]) {
+    you.y = Math.max(0, you.y - PADDLE_SPEED);
+  } else if (keys["ArrowDown"] || keys["s"] || keys["S"]) {
+    you.y = Math.min(H - PADDLE_H, you.y + PADDLE_SPEED);
+  } else if (autopilot) {
+    /* The agent plays your side too, with a human-like lag. */
+    movePaddle(you, ball.y + (rand() - 0.5) * 26, 7.5);
+  }
+  /* Agent paddle: tracks the ball, misses sometimes on purpose. */
+  const aiErr = (rally > 8 && rand() < 0.1) ? 130 : 0;
+  movePaddle(ai, ball.y + aiErr, 7.2);
+
+  ball.x += ball.vx; ball.y += ball.vy;
+  trail.push({ x: ball.x, y: ball.y });
+  if (trail.length > 14) trail.shift();
+
+  if (ball.y - BALL_R < 0) { ball.y = BALL_R; ball.vy = Math.abs(ball.vy); }
+  if (ball.y + BALL_R > H) { ball.y = H - BALL_R; ball.vy = -Math.abs(ball.vy); }
+
+  const hit = (p) =>
+    ball.x - BALL_R < p.x + PADDLE_W && ball.x + BALL_R > p.x &&
+    ball.y - BALL_R < p.y + PADDLE_H && ball.y + BALL_R > p.y;
+  if (ball.vx < 0 && hit(you)) {
+    ball.vx = Math.abs(ball.vx) * 1.04;
+    const off = (ball.y - (you.y + PADDLE_H / 2)) / (PADDLE_H / 2);
+    ball.vy = off * 6.5; ball.x = you.x + PADDLE_W + BALL_R;
+    rally++;
+  }
+  if (ball.vx > 0 && hit(ai)) {
+    ball.vx = -Math.abs(ball.vx) * 1.04;
+    const off = (ball.y - (ai.y + PADDLE_H / 2)) / (PADDLE_H / 2);
+    ball.vy = off * 6.5; ball.x = ai.x - BALL_R;
+    rally++;
+  }
+  if (ball.x < -30) point("ai");
+  if (ball.x > W + 30) point("you");
+}
+
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+  ctx.strokeStyle = "rgba(143,168,200,0.35)";
+  ctx.setLineDash([14, 18]); ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(W / 2, 0); ctx.lineTo(W / 2, H); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.strokeStyle = "rgba(57,255,220,0.25)"; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(W / 2, H / 2, 90, 0, Math.PI * 2); ctx.stroke();
+
+  trail.forEach((t, i) => {
+    ctx.beginPath();
+    ctx.fillStyle = `rgba(255,93,242,${0.05 + (i / trail.length) * 0.35})`;
+    ctx.arc(t.x, t.y, BALL_R * (0.4 + (i / trail.length) * 0.6), 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  ctx.shadowBlur = 22; ctx.shadowColor = "#39ffdc";
+  ctx.fillStyle = "#39ffdc";
+  ctx.fillRect(you.x, you.y, PADDLE_W, PADDLE_H);
+  ctx.shadowColor = "#ff5df2"; ctx.fillStyle = "#ff5df2";
+  ctx.fillRect(ai.x, ai.y, PADDLE_W, PADDLE_H);
+  ctx.shadowColor = "#ffffff"; ctx.fillStyle = "#ffffff";
+  ctx.beginPath(); ctx.arc(ball.x, ball.y, BALL_R, 0, Math.PI * 2); ctx.fill();
+  ctx.shadowBlur = 0;
+}
+
+function loop() { step(); draw(); requestAnimationFrame(loop); }
+
+window.addEventListener("keydown", (e) => {
+  keys[e.key] = true;
+  if (["ArrowUp", "ArrowDown", " "].includes(e.key)) e.preventDefault();
+  if (e.key === " ") { paused = !paused; }
+  if (e.key === "a" || e.key === "A") { autopilot = !autopilot; mouseY = null; }
+});
+window.addEventListener("keyup", (e) => { keys[e.key] = false; });
+canvas.addEventListener("pointermove", (e) => {
+  const r = canvas.getBoundingClientRect();
+  mouseY = ((e.clientY - r.top) / r.height) * H;
+  autopilot = false;
+});
+canvas.addEventListener("pointerdown", () => { autopilot = false; mouseY = null; });
+
+resetBall(1);
+loop();
+</script>
+</body>
+</html>
